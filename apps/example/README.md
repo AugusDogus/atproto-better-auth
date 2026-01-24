@@ -2,16 +2,35 @@
 
 A Next.js example application demonstrating how to use `atproto-better-auth` for Bluesky authentication.
 
-## Prerequisites
+## Quick Deploy to Vercel
 
-1. **HTTPS URL Required**: ATProto OAuth requires HTTPS URLs. For local development, use a tunneling service:
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FAugusDogus%2Fatproto-better-auth&env=BETTER_AUTH_SECRET,ATPROTO_PRIVATE_KEY&envDescription=Required%20environment%20variables&envLink=https%3A%2F%2Fgithub.com%2FAugusDogus%2Fatproto-better-auth%2Fblob%2Fmain%2Fapps%2Fexample%2FREADME.md%23environment-variables)
+
+### Environment Variables
+
+Only **2 environment variables** are required for Vercel deployment:
+
+| Variable | Description |
+|----------|-------------|
+| `BETTER_AUTH_SECRET` | Secret for signing cookies/tokens. Generate with `openssl rand -base64 32` |
+| `ATPROTO_PRIVATE_KEY` | Your ES256 private key in JWK format (JSON string) |
+
+Better Auth automatically detects your Vercel URL - no need to configure `BETTER_AUTH_URL`.
+
+> **Note**: This example uses an in-memory database, so sessions won't persist across serverless function restarts. For production, configure a real database.
+
+## Local Development
+
+### Prerequisites
+
+1. **HTTPS URL Required**: ATProto OAuth requires HTTPS URLs. Use a tunneling service:
    - [ngrok](https://ngrok.com/): `ngrok http 3000`
    - [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-apps/)
    - [localtunnel](https://localtunnel.github.io/www/): `lt --port 3000`
 
-2. **ES256 Key Pair**: Run `bun run generate-key` (see Setup below) or generate at [jwkset.com/generate](https://jwkset.com/generate) (ECDSA, ES256)
+2. **ES256 Key Pair**: Run `bun run generate-key` or generate at [jwkset.com/generate](https://jwkset.com/generate) (ECDSA, ES256)
 
-## Setup
+### Setup
 
 1. Install dependencies (from the monorepo root):
    ```bash
@@ -30,20 +49,17 @@ A Next.js example application demonstrating how to use `atproto-better-auth` for
    ```
    This creates `.atproto-key.json` and updates `.env.local` with your key.
 
-4. Copy the environment file and configure your HTTPS URL:
+4. Set your tunnel URL in `.env.local`:
    ```bash
-   cp .env.example .env.local
+   BETTER_AUTH_URL=https://your-tunnel.ngrok.io
    ```
-   Update `BETTER_AUTH_URL` and `NEXT_PUBLIC_APP_URL` with your tunnel URL (e.g., `https://abc123.ngrok.io`).
 
 5. Start the development server:
    ```bash
    bun run dev
    ```
 
-6. Open your tunnel URL (e.g., `https://abc123.ngrok.io`)
-
-> **Note**: This example uses an in-memory database. Sessions won't persist across server restarts. For production, configure a real database.
+6. Open your tunnel URL (e.g., `https://your-tunnel.ngrok.io`)
 
 ## How It Works
 
@@ -69,7 +85,7 @@ src/
    - App's metadata is fetched from `/client-metadata.json`
    - App's public key is fetched from `/jwks.json`
    - User is redirected to Bluesky for authorization
-4. After approval, Bluesky redirects to `/api/auth/atproto/callback`
+4. After approval, Bluesky redirects to `/api/auth/callback/atproto`
 5. App creates a session and redirects the user back to the homepage
 
 ## Production Deployment
@@ -79,7 +95,6 @@ For production:
 1. Configure a real database (see [better-auth database docs](https://better-auth.com/docs/concepts/database))
 2. Store your private key securely (environment variables, secrets manager)
 3. Ensure your domain serves valid HTTPS
-4. Update `BETTER_AUTH_URL` and `NEXT_PUBLIC_APP_URL` to match your production URL
 
 ## Learn More
 
