@@ -1,12 +1,14 @@
 import type { BetterAuthClientPlugin } from "better-auth/client";
 import type { AtprotoSessionInfo, AtprotoSignInParams } from "./types.js";
+import type { atprotoAuth } from "./server.js";
 
 /**
  * Client-side ATProto authentication plugin for better-auth.
  */
-export function atprotoAuthClient(): BetterAuthClientPlugin {
+export const atprotoAuthClient = () => {
   return {
     id: "atproto",
+    $InferServerPlugin: {} as ReturnType<typeof atprotoAuth>,
 
     getActions($fetch) {
       return {
@@ -68,12 +70,12 @@ export function atprotoAuthClient(): BetterAuthClientPlugin {
     // Path prefixes for the plugin's endpoints
     pathMethods: {
       "/atproto/sign-in": "GET",
-      "/atproto/callback": "GET",
+      "/callback/atproto": "GET",
       "/atproto/session": "GET",
       "/atproto/restore": "POST",
     },
-  };
-}
+  } satisfies BetterAuthClientPlugin;
+};
 
 // Re-export types for client consumers
 export type { AtprotoSessionInfo, AtprotoSignInParams };
