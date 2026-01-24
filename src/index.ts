@@ -1,0 +1,55 @@
+/**
+ * ATProto Better-Auth Plugin
+ * 
+ * A better-auth plugin for authenticating with ATProto/Bluesky.
+ * 
+ * @example
+ * ```ts
+ * import { betterAuth } from "better-auth";
+ * import { atprotoAuth } from "atproto-better-auth";
+ * 
+ * export const auth = betterAuth({
+ *   plugins: [
+ *     atprotoAuth({
+ *       clientMetadata: {
+ *         clientId: "https://myapp.com/client-metadata.json",
+ *         clientName: "My App",
+ *         redirectUris: ["https://myapp.com/api/auth/callback/atproto"],
+ *       },
+ *       privateKey: JSON.parse(process.env.ATPROTO_PRIVATE_KEY!),
+ *     }),
+ *   ],
+ * });
+ * ```
+ */
+
+// Main plugin export
+export { atprotoAuth } from "./server.js";
+
+// Schema exports
+export { atprotoSchema, atprotoStateSchema, atprotoSessionSchema } from "./schema.js";
+
+// Type exports
+export type {
+  AtprotoAuthOptions,
+  AtprotoClientMetadata,
+  AtprotoProfile,
+  AtprotoSessionInfo,
+  AtprotoSignInParams,
+  AtprotoStateRecord,
+  AtprotoSessionRecord,
+  ES256PrivateJwk,
+  ES256PublicJwk,
+} from "./types.js";
+
+// Utility exports
+export {
+  getPublicJwk,
+  createJwks,
+  createClientMetadata,
+  generateES256Key,
+  isValidES256PrivateKey,
+  createClientMetadataHandler,
+  createJwksHandler,
+  DEFAULT_ATPROTO_SCOPES,
+} from "./utils.js";
