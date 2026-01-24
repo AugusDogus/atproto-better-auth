@@ -40,37 +40,18 @@ function loadPrivateKey() {
 
 const privateKey = loadPrivateKey();
 
-// Get the base URL for the app
-const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
-
 export const auth = betterAuth({
-  // Use in-memory database (sessions won't persist across restarts)
-  // For production, use a real database
-  baseURL,
+  // URLs are auto-detected from BETTER_AUTH_URL or request headers
   plugins: [
     atprotoAuth({
       clientMetadata: {
-        clientId: `${baseURL}/client-metadata.json`,
+        // Only clientName is required - URLs are derived from Better Auth's baseURL
         clientName: "ATProto Better-Auth Example",
-        clientUri: baseURL,
-        redirectUris: [`${baseURL}/api/auth/callback/atproto`],
-        jwksUri: `${baseURL}/jwks.json`,
-        scope: "atproto transition:generic",
       },
       privateKey,
     }),
   ],
 });
 
-// Export the auth options for use in metadata/jwks endpoints
-export const authOptions = {
-  clientMetadata: {
-    clientId: `${baseURL}/client-metadata.json`,
-    clientName: "ATProto Better-Auth Example",
-    clientUri: baseURL,
-    redirectUris: [`${baseURL}/api/auth/callback/atproto`],
-    jwksUri: `${baseURL}/jwks.json`,
-    scope: "atproto transition:generic",
-  },
-  privateKey,
-};
+// Export privateKey for use in jwks.json endpoint
+export { privateKey };

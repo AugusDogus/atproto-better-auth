@@ -60,26 +60,82 @@ export interface AtprotoProfile {
 }
 
 /**
+ * Client metadata input with required URLs.
+ * Used for utility functions like createClientMetadata() where URLs cannot be auto-derived.
+ */
+export interface AtprotoClientMetadataInput {
+  /**
+   * Human-readable name of your application
+   */
+  clientName: string;
+
+  /**
+   * The URL where your client-metadata.json is hosted.
+   * This becomes your OAuth client_id.
+   */
+  clientId: string;
+
+  /**
+   * Homepage URL for your application.
+   */
+  clientUri?: string;
+
+  /**
+   * URL to your application's logo
+   */
+  logoUri?: string;
+
+  /**
+   * URL to your terms of service
+   */
+  tosUri?: string;
+
+  /**
+   * URL to your privacy policy
+   */
+  policyUri?: string;
+
+  /**
+   * OAuth redirect URIs. Should include your callback endpoint.
+   */
+  redirectUris: string[];
+
+  /**
+   * OAuth scopes to request. Defaults to "atproto transition:generic"
+   */
+  scope?: string;
+
+  /**
+   * URL where your JWKS (public keys) are hosted.
+   * Required for confidential (web service) clients.
+   */
+  jwksUri?: string;
+}
+
+/**
  * Plugin configuration options
  */
 export interface AtprotoAuthOptions {
   /**
-   * Client metadata configuration
+   * Client metadata configuration.
+   * URLs are automatically derived from Better Auth's baseURL unless explicitly set.
    */
   clientMetadata: {
-    /**
-     * The URL where your client-metadata.json is hosted.
-     * This becomes your OAuth client_id.
-     */
-    clientId: string;
-
     /**
      * Human-readable name of your application
      */
     clientName: string;
 
     /**
-     * Homepage URL for your application (must have same hostname as clientId)
+     * The URL where your client-metadata.json is hosted.
+     * This becomes your OAuth client_id.
+     * Defaults to `{baseURL}/client-metadata.json`
+     */
+    clientId?: string;
+
+    /**
+     * Homepage URL for your application.
+     * Defaults to Better Auth's baseURL (with /api/auth stripped).
      */
     clientUri?: string;
 
@@ -100,8 +156,9 @@ export interface AtprotoAuthOptions {
 
     /**
      * OAuth redirect URIs. Should include your callback endpoint.
+     * Defaults to `[{baseURL}/callback/atproto]`
      */
-    redirectUris: string[];
+    redirectUris?: string[];
 
     /**
      * OAuth scopes to request. Defaults to "atproto transition:generic"
@@ -111,6 +168,7 @@ export interface AtprotoAuthOptions {
     /**
      * URL where your JWKS (public keys) are hosted.
      * Required for confidential (web service) clients.
+     * Defaults to `{appBaseURL}/jwks.json`
      */
     jwksUri?: string;
   };
@@ -124,11 +182,6 @@ export interface AtprotoAuthOptions {
    * - Key use: Signature
    */
   privateKey: ES256PrivateJwk;
-
-  /**
-   * Custom callback path. Defaults to "/api/auth/callback/atproto"
-   */
-  callbackPath?: string;
 
   /**
    * Map ATProto profile to user fields during account creation/linking

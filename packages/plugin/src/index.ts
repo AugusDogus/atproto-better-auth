@@ -33,6 +33,7 @@ export { atprotoSchema, atprotoUserSchema, atprotoStateSchema, atprotoSessionSch
 export type {
   AtprotoAuthOptions,
   AtprotoClientMetadata,
+  AtprotoClientMetadataInput,
   AtprotoProfile,
   AtprotoSessionInfo,
   AtprotoSignInParams,
@@ -53,3 +54,5 @@ export {
   createJwksHandler,
   DEFAULT_ATPROTO_SCOPES,
 } from "./utils.js";
+
+export type { CreateClientMetadataOptions } from "./utils.js";

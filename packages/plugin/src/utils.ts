@@ -2,7 +2,7 @@ import type {
   ES256PrivateJwk,
   ES256PublicJwk,
   AtprotoClientMetadata,
-  AtprotoAuthOptions,
+  AtprotoClientMetadataInput,
 } from "./types.js";
 
 /**
@@ -31,13 +31,21 @@ export function createJwks(privateKey: ES256PrivateJwk): { keys: ES256PublicJwk[
 }
 
 /**
+ * Options for createClientMetadata utility function.
+ */
+export interface CreateClientMetadataOptions {
+  clientMetadata: AtprotoClientMetadataInput;
+  privateKey: ES256PrivateJwk;
+}
+
+/**
  * Creates the client metadata object for the /client-metadata.json endpoint.
  * 
- * @param options - The ATProto auth options
+ * @param options - The client metadata and private key
  * @returns The client metadata object to serve at your clientId URL
  */
 export function createClientMetadata(
-  options: AtprotoAuthOptions
+  options: CreateClientMetadataOptions
 ): AtprotoClientMetadata {
   const { clientMetadata } = options;
   const hasJwks = !!clientMetadata.jwksUri;
@@ -119,12 +127,19 @@ export function isValidES256PrivateKey(jwk: unknown): jwk is ES256PrivateJwk {
  * ```ts
  * // app/client-metadata.json/route.ts
  * import { createClientMetadataHandler } from "atproto-better-auth/utils";
- * import { authOptions } from "@/lib/auth";
  * 
- * export const GET = createClientMetadataHandler(authOptions);
+ * export const GET = createClientMetadataHandler({
+ *   clientMetadata: {
+ *     clientId: "https://example.com/client-metadata.json",
+ *     clientName: "My App",
+ *     redirectUris: ["https://example.com/api/auth/callback/atproto"],
+ *     jwksUri: "https://example.com/jwks.json",
+ *   },
+ *   privateKey,
+ * });
  * ```
  */
-export function createClientMetadataHandler(options: AtprotoAuthOptions) {
+export function createClientMetadataHandler(options: CreateClientMetadataOptions) {
   const metadata = createClientMetadata(options);
 
   return () => {

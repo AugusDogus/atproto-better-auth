@@ -16,45 +16,68 @@ import type {
 } from "./types.js";
 
 /**
+ * Helper to get the app origin from Better Auth's baseURL.
+ * Better Auth's baseURL includes the auth path (e.g., http://localhost:3000/api/auth)
+ * We need just the origin (e.g., http://localhost:3000) for client_id and jwks_uri.
+ */
+function getAppOrigin(authBaseURL: string): string {
+  try {
+    return new URL(authBaseURL).origin;
+  } catch {
+    return authBaseURL;
+  }
+}
+
+/**
  * Creates the ATProto better-auth plugin for server-side use.
  */
 export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
   const {
     clientMetadata,
     privateKey,
-    callbackPath = "/api/auth/callback/atproto",
     mapProfileToUser,
   } = options;
 
-  // Build the full client metadata object
-  const fullClientMetadata: AtprotoClientMetadata = {
-    client_id: clientMetadata.clientId,
-    client_name: clientMetadata.clientName,
-    client_uri: clientMetadata.clientUri,
-    logo_uri: clientMetadata.logoUri,
-    tos_uri: clientMetadata.tosUri,
-    policy_uri: clientMetadata.policyUri,
-    redirect_uris: clientMetadata.redirectUris,
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    scope: clientMetadata.scope ?? "atproto transition:generic",
-    dpop_bound_access_tokens: true,
-    application_type: "web",
-    token_endpoint_auth_method: clientMetadata.jwksUri
-      ? "private_key_jwt"
-      : "none",
-    token_endpoint_auth_signing_alg: clientMetadata.jwksUri
-      ? "ES256"
-      : undefined,
-    jwks_uri: clientMetadata.jwksUri,
-  };
-
-  // We'll initialize the OAuth client lazily since we need the database adapter
+  // We'll initialize the OAuth client lazily since we need the auth context for baseURL
   let oauthClient: NodeOAuthClient | null = null;
   let keysetPromise: Promise<JoseKey[]> | null = null;
+  let resolvedClientMetadata: AtprotoClientMetadata | null = null;
+
+  // Helper to build client metadata with resolved URLs
+  function buildClientMetadata(authBaseURL: string): AtprotoClientMetadata {
+    if (resolvedClientMetadata) return resolvedClientMetadata;
+
+    // authBaseURL is the full auth path (e.g., https://example.com/api/auth)
+    // appOrigin is just the origin (e.g., https://example.com)
+    const appOrigin = getAppOrigin(authBaseURL);
+
+    resolvedClientMetadata = {
+      client_id: clientMetadata.clientId ?? `${appOrigin}/client-metadata.json`,
+      client_name: clientMetadata.clientName,
+      client_uri: clientMetadata.clientUri ?? appOrigin,
+      logo_uri: clientMetadata.logoUri,
+      tos_uri: clientMetadata.tosUri,
+      policy_uri: clientMetadata.policyUri,
+      redirect_uris: clientMetadata.redirectUris ?? [`${authBaseURL}/callback/atproto`],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      scope: clientMetadata.scope ?? "atproto transition:generic",
+      dpop_bound_access_tokens: true,
+      application_type: "web",
+      token_endpoint_auth_method: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`
+        ? "private_key_jwt"
+        : "none",
+      token_endpoint_auth_signing_alg: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`
+        ? "ES256"
+        : undefined,
+      jwks_uri: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`,
+    };
+
+    return resolvedClientMetadata;
+  }
 
   // Helper to get or create OAuth client
-  async function getOAuthClient(adapter: DatabaseAdapter): Promise<NodeOAuthClient> {
+  async function getOAuthClient(adapter: DatabaseAdapter, authBaseURL: string): Promise<NodeOAuthClient> {
     if (oauthClient) return oauthClient;
 
     if (!keysetPromise) {
@@ -64,6 +87,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
     }
 
     const keyset = await keysetPromise;
+    const fullClientMetadata = buildClientMetadata(authBaseURL);
 
     oauthClient = new NodeOAuthClient({
       clientMetadata: {
@@ -199,7 +223,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
         async (ctx) => {
           const { handle, callbackURL } = ctx.query;
 
-          const client = await getOAuthClient(ctx.context.adapter);
+          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
 
           // Store the callback URL in state if provided
           const state = callbackURL ? JSON.stringify({ callbackURL }) : undefined;
@@ -225,7 +249,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
           }),
         },
         async (ctx) => {
-          const client = await getOAuthClient(ctx.context.adapter);
+          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
 
           // Get the URL search params from the request
           const url = new URL(ctx.request?.url ?? "", "http://localhost");
@@ -344,7 +368,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
                 accessToken: "atproto-session",
                 refreshToken: null,
                 expiresAt: null,
-                scope: fullClientMetadata.scope,
+                scope: clientMetadata.scope ?? "atproto transition:generic",
                 createdAt: new Date(),
                 updatedAt: new Date(),
               },
@@ -427,7 +451,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             return ctx.json({ session: null });
           }
 
-          const client = await getOAuthClient(ctx.context.adapter);
+          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
 
           try {
             // Try to restore the ATProto session
@@ -488,7 +512,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             );
           }
 
-          const client = await getOAuthClient(ctx.context.adapter);
+          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
 
           try {
             // Restore the session - this also handles token refresh
