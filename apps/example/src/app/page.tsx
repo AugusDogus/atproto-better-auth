@@ -193,6 +193,15 @@ export default function Home() {
 
           {/* Footer */}
           <p className="text-center text-sm text-gray-500 mt-8">
+            <a
+              href="https://github.com/AugusDogus/atproto-better-auth"
+              className="text-blue-500 hover:underline"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GitHub
+            </a>
+            {" · "}
             Powered by{" "}
             <a
               href="https://better-auth.com"
@@ -202,7 +211,7 @@ export default function Home() {
             >
               better-auth
             </a>
-            {" "}+{" "}
+            {" + "}
             <a
               href="https://atproto.com"
               className="text-blue-500 hover:underline"
