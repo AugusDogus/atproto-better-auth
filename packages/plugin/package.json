@@ -2,6 +2,9 @@
   "name": "atproto-better-auth",
   "version": "0.1.0",
   "description": "A better-auth plugin for ATProto/Bluesky OAuth authentication",
+  "author": "AugusDogus",
+  "private": false,
+  "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
   "module": "./dist/index.js",
@@ -17,17 +20,8 @@
     }
   },
   "files": [
-    "dist",
-    "src"
+    "dist"
   ],
-  "scripts": {
-    "clean": "rm -rf dist",
-    "build": "bun run clean && bun build:types && bun build:js",
-    "build:js": "bun build ./src/index.ts ./src/client.ts --outdir ./dist --target node --format esm --splitting --packages external",
-    "build:types": "tsc",
-    "test": "bun test",
-    "prepublishOnly": "bun run build"
-  },
   "keywords": [
     "better-auth",
     "atproto",
@@ -35,8 +29,18 @@
     "oauth",
     "authentication"
   ],
-  "author": "",
-  "license": "MIT",
+  "homepage": "https://github.com/AugusDogus/atproto-better-auth",
+  "repository": "github:AugusDogus/atproto-better-auth",
+  "bugs": "https://github.com/AugusDogus/atproto-better-auth/issues",
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "bun run clean && bun build:types && bun build:js",
+    "build:js": "bun build ./src/index.ts ./src/client.ts --outdir ./dist --target node --format esm --splitting --packages external",
+    "build:types": "tsc",
+    "test": "bun test",
+    "prepublishOnly": "cp ../../README.md .",
+    "release": "bumpp --commit --push --tag"
+  },
   "peerDependencies": {
     "better-auth": ">=1.0.0"
   },
@@ -48,6 +52,7 @@
   "devDependencies": {
     "@types/bun": "^1.3.6",
     "better-auth": "^1.4.17",
+    "bumpp": "^10.4.0",
     "typescript": "^5.9.3"
   }
 }
