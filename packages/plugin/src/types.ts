@@ -11,7 +11,6 @@ export interface ES256PrivateJwk {
   y: string;
   d: string; // Private key component
   alg?: "ES256";
-  use?: "sig";
   kid?: string;
 }
 
@@ -24,7 +23,6 @@ export interface ES256PublicJwk {
   x: string;
   y: string;
   alg?: "ES256";
-  use?: "sig";
   kid?: string;
 }
 
@@ -58,6 +56,7 @@ export interface AtprotoProfile {
   displayName?: string;
   avatar?: string;
   description?: string;
+  banner?: string;
 }
 
 /**

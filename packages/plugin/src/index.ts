@@ -27,7 +27,7 @@
 export { atprotoAuth } from "./server.js";
 
 // Schema exports
-export { atprotoSchema, atprotoStateSchema, atprotoSessionSchema } from "./schema.js";
+export { atprotoSchema, atprotoUserSchema, atprotoStateSchema, atprotoSessionSchema } from "./schema.js";
 
 // Type exports
 export type {

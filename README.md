@@ -2,6 +2,15 @@
 
 A [better-auth](https://better-auth.com) plugin for authenticating with [ATProto](https://atproto.com)/[Bluesky](https://bsky.app).
 
+## Repository Structure
+
+This is a monorepo containing:
+
+- `packages/atproto-better-auth` - The main plugin package
+- `apps/example` - A Next.js example application
+
+To get started with the example, see [apps/example/README.md](./apps/example/README.md).
+
 ## Features
 
 - Full ATProto OAuth support (PKCE, PAR, DPoP)
@@ -24,18 +33,25 @@ pnpm add atproto-better-auth
 
 ### 1. Generate an ES256 Key Pair
 
-ATProto OAuth requires an ES256 (ECDSA P-256) key pair. You can generate one at [jwkset.com/generate](https://jwkset.com/generate):
+ATProto OAuth requires an ES256 (ECDSA P-256) key pair. You can generate one using the included utility:
+
+```typescript
+import { generateES256Key } from "atproto-better-auth";
+
+const privateKey = await generateES256Key();
+console.log(JSON.stringify(privateKey, null, 2));
+```
+
+Or generate one at [jwkset.com/generate](https://jwkset.com/generate):
 
 - **Key type**: ECDSA
 - **Key algorithm**: ES256
-- **Key use**: Signature
 
-Save the generated JWK (including the `"d"` private key component). It should look like:
+The key should look like:
 
 ```json
 {
   "kty": "EC",
-  "use": "sig",
   "alg": "ES256",
   "kid": "your-key-id",
   "crv": "P-256",
@@ -236,7 +252,16 @@ import {
 
 ## Database Schema
 
-The plugin adds two tables to your database:
+The plugin extends the `user` table and adds two new tables:
+
+### User Table Extensions
+
+| Column | Type | Description |
+|--------|------|-------------|
+| atprotoDid | string | User's ATProto DID (unique) |
+| atprotoHandle | string | User's handle (e.g., `alice.bsky.social`) |
+| atprotoBio | string | User's bio/description |
+| atprotoBanner | string | URL to banner/cover image |
 
 ### `atprotoState`
 
@@ -259,7 +284,7 @@ Stores ATProto OAuth sessions (tokens, DPoP keys, etc.).
 | userId | string | Foreign key to user |
 | updatedAt | date | Last update timestamp |
 
-Run your database migrations after adding the plugin to create these tables.
+Run your database migrations after adding the plugin to create these tables and columns.
 
 ## Server-Side API Calls
 

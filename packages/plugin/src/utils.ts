@@ -81,7 +81,6 @@ export async function generateES256Key(): Promise<ES256PrivateJwk> {
 
   const privateJwk = await crypto.subtle.exportKey("jwk", keyPair.privateKey);
 
-  // Add the required fields for ATProto
   return {
     kty: "EC",
     crv: "P-256",
@@ -89,7 +88,6 @@ export async function generateES256Key(): Promise<ES256PrivateJwk> {
     y: privateJwk.y!,
     d: privateJwk.d!,
     alg: "ES256",
-    use: "sig",
     kid: crypto.randomUUID(),
   };
 }

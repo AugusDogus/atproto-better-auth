@@ -4,6 +4,34 @@
  */
 
 /**
+ * Schema extensions for the user table.
+ * Adds ATProto-specific fields to store profile data.
+ */
+export const atprotoUserSchema = {
+  user: {
+    fields: {
+      atprotoDid: {
+        type: "string",
+        required: false,
+        unique: true,
+      },
+      atprotoHandle: {
+        type: "string",
+        required: false,
+      },
+      atprotoBio: {
+        type: "string",
+        required: false,
+      },
+      atprotoBanner: {
+        type: "string",
+        required: false,
+      },
+    },
+  },
+} as const;
+
+/**
  * Schema for the atprotoState table.
  * Stores temporary OAuth state during the authorization flow.
  */
@@ -65,6 +93,7 @@ export const atprotoSessionSchema = {
  * Combined schema for the plugin
  */
 export const atprotoSchema = {
+  ...atprotoUserSchema,
   ...atprotoStateSchema,
   ...atprotoSessionSchema,
 } as const;

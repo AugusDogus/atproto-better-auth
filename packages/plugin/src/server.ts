@@ -89,7 +89,6 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
           await adapter.create({
             model: "atprotoState",
             data: {
-              id: crypto.randomUUID(),
               key,
               state: JSON.stringify(state),
               expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes
@@ -151,7 +150,6 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             await adapter.create({
               model: "atprotoSession",
               data: {
-                id: crypto.randomUUID(),
                 did,
                 session: JSON.stringify(session),
                 userId: "", // Will be updated by callback
@@ -215,7 +213,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
       ),
 
       callbackAtproto: createAuthEndpoint(
-        "/atproto/callback",
+        "/callback/atproto",
         {
           method: "GET",
           query: z.object({
@@ -262,6 +260,7 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             displayName: profileResponse.data.displayName,
             avatar: profileResponse.data.avatar,
             description: profileResponse.data.description,
+            banner: profileResponse.data.banner,
           };
 
           // Check if we have an existing account for this DID
@@ -293,6 +292,20 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
                 updatedAt: new Date(),
               },
             });
+
+            // Update user's ATProto fields (handle/profile may have changed)
+            await ctx.context.adapter.update({
+              model: "user",
+              where: [{ field: "id", value: userId }],
+              update: {
+                atprotoHandle: profile.handle,
+                atprotoBio: profile.description,
+                atprotoBanner: profile.banner,
+                image: profile.avatar,
+                name: profile.displayName ?? profile.handle,
+                updatedAt: new Date(),
+              },
+            });
           } else {
             // Check if there's a logged-in user to link to
             const currentSession = ctx.context.session;
@@ -311,6 +324,10 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
                 email: `${profile.did}@atproto.invalid`, // Placeholder email
                 image: profile.avatar,
                 emailVerified: false,
+                atprotoDid: profile.did,
+                atprotoHandle: profile.handle,
+                atprotoBio: profile.description,
+                atprotoBanner: profile.banner,
                 ...userFields,
               });
 
@@ -321,7 +338,6 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             await ctx.context.adapter.create({
               model: "account",
               data: {
-                id: crypto.randomUUID(),
                 userId,
                 providerId: "atproto",
                 accountId: profile.did,
@@ -356,7 +372,6 @@ export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
             await ctx.context.adapter.create({
               model: "atprotoSession",
               data: {
-                id: crypto.randomUUID(),
                 did: profile.did,
                 session: "", // Session is stored by the OAuth client's sessionStore
                 userId,
