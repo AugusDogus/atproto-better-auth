@@ -1,31 +1,31 @@
 import { betterAuth } from "better-auth";
-import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { atprotoAuth } from "atproto-better-auth";
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
-import fs from "fs";
-import path from "path";
-import * as schema from "./auth-schema";
 
-// Load private key from file or environment
+// Load private key from environment
 function loadPrivateKey() {
-  // First check environment variable
   if (process.env.ATPROTO_PRIVATE_KEY) {
     return JSON.parse(process.env.ATPROTO_PRIVATE_KEY);
   }
 
-  // Then check for key file
-  const keyFile = path.join(process.cwd(), ".atproto-key.json");
-  if (fs.existsSync(keyFile)) {
-    console.log("🔑 Loaded key from", keyFile);
-    return JSON.parse(fs.readFileSync(keyFile, "utf-8"));
+  // For local development, try to load from file
+  if (typeof window === "undefined") {
+    try {
+      const fs = require("fs");
+      const path = require("path");
+      const keyFile = path.join(process.cwd(), ".atproto-key.json");
+      if (fs.existsSync(keyFile)) {
+        return JSON.parse(fs.readFileSync(keyFile, "utf-8"));
+      }
+    } catch {
+      // Ignore - probably in edge runtime
+    }
   }
 
   // No key found - show instructions
   console.error("❌ No ATProto private key found!");
-  console.error("   Run: bun run scripts/generate-key.ts");
-  console.error("   Or set ATPROTO_PRIVATE_KEY in .env.local");
-  
+  console.error("   Set ATPROTO_PRIVATE_KEY environment variable");
+  console.error("   Or run: bun run generate-key");
+
   // Return a placeholder (will fail on actual auth)
   return {
     kty: "EC",
@@ -43,12 +43,9 @@ const privateKey = loadPrivateKey();
 // Get the base URL for the app
 const baseURL = process.env.BETTER_AUTH_URL ?? "http://localhost:3000";
 
-// Use LibSQL with local SQLite file
-const client = createClient({ url: "file:auth.db" });
-const db = drizzle(client, { schema });
-
 export const auth = betterAuth({
-  database: drizzleAdapter(db, { provider: "sqlite" }),
+  // Use in-memory database (sessions won't persist across restarts)
+  // For production, use a real database
   baseURL,
   plugins: [
     atprotoAuth({

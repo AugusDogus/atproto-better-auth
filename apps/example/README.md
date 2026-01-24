@@ -36,17 +36,14 @@ A Next.js example application demonstrating how to use `atproto-better-auth` for
    ```
    Update `BETTER_AUTH_URL` and `NEXT_PUBLIC_APP_URL` with your tunnel URL (e.g., `https://abc123.ngrok.io`).
 
-5. Push the database schema:
-   ```bash
-   bun run db:push
-   ```
-
-6. Start the development server:
+5. Start the development server:
    ```bash
    bun run dev
    ```
 
-7. Open your tunnel URL (e.g., `https://abc123.ngrok.io`)
+6. Open your tunnel URL (e.g., `https://abc123.ngrok.io`)
+
+> **Note**: This example uses an in-memory database. Sessions won't persist across server restarts. For production, configure a real database.
 
 ## How It Works
 
@@ -79,7 +76,7 @@ src/
 
 For production:
 
-1. Use a production database (the example uses SQLite via LibSQL)
+1. Configure a real database (see [better-auth database docs](https://better-auth.com/docs/concepts/database))
 2. Store your private key securely (environment variables, secrets manager)
 3. Ensure your domain serves valid HTTPS
 4. Update `BETTER_AUTH_URL` and `NEXT_PUBLIC_APP_URL` to match your production URL
