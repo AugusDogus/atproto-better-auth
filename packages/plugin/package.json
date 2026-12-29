@@ -29,7 +29,11 @@
     "authentication"
   ],
   "homepage": "https://github.com/AugusDogus/atproto-better-auth",
-  "repository": "github:AugusDogus/atproto-better-auth",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AugusDogus/atproto-better-auth.git",
+    "directory": "packages/plugin"
+  },
   "bugs": "https://github.com/AugusDogus/atproto-better-auth/issues",
   "scripts": {
     "clean": "rm -rf dist",
