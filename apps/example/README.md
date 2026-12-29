@@ -80,7 +80,7 @@ src/
 ### Authentication Flow
 
 1. User enters their Bluesky handle and clicks "Sign in"
-2. The app redirects to `GET /api/auth/atproto/sign-in?handle=...`
+2. The app calls `POST /api/auth/sign-in/atproto` and follows the URL it returns
 3. ATProto OAuth flow begins:
    - App's metadata is fetched from `/client-metadata.json`
    - App's public key is fetched from `/jwks.json`
