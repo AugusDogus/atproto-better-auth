@@ -1,6 +1,6 @@
 {
   "name": "atproto-better-auth",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A better-auth plugin for ATProto/Bluesky OAuth authentication",
   "author": "AugusDogus",
   "private": false,
