@@ -13,19 +13,24 @@ export const atprotoUserSchema = {
       atprotoDid: {
         type: "string",
         required: false,
+        input: false,
         unique: true,
       },
       atprotoHandle: {
         type: "string",
         required: false,
+        input: false,
       },
       atprotoBio: {
         type: "string",
         required: false,
+        input: false,
       },
       atprotoBanner: {
         type: "string",
         required: false,
+        // Users must not be able to change these: apps rely on them to know who someone is.
+        input: false,
       },
     },
   },

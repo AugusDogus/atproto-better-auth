@@ -1,558 +1,326 @@
-import { NodeOAuthClient, JoseKey } from "@atproto/oauth-client-node";
-import type {
-  NodeSavedSession,
-  NodeSavedState,
-} from "@atproto/oauth-client-node";
 import { Agent } from "@atproto/api";
-import type { BetterAuthPlugin } from "better-auth";
-import { createAuthEndpoint } from "better-auth/api";
+import {
+  OAuthCallbackError,
+  OAuthResolverError,
+  TokenInvalidError,
+  TokenRefreshError,
+  TokenRevokedError,
+  type OAuthSession,
+} from "@atproto/oauth-client-node";
+import {
+  defineErrorCodes,
+  type AuthContext,
+  type BetterAuthPlugin,
+  type GenericEndpointContext,
+} from "better-auth";
+import {
+  APIError,
+  createAuthEndpoint,
+  getSessionFromCtx,
+  isAPIError,
+  isStateful,
+  sensitiveSessionMiddleware,
+  sessionMiddleware,
+} from "better-auth/api";
+import { setSessionCookie } from "better-auth/cookies";
+import { generateState, handleOAuthUserInfo, linkOAuthAccount, parseState } from "better-auth/oauth2";
 import { z } from "zod";
+
+import {
+  createOAuthClient,
+  createPendingSessionStore,
+  createSessionStore,
+  describeError,
+  readAppState,
+  saveSession,
+} from "./oauth.js";
 import { atprotoSchema } from "./schema.js";
-import type {
-  AtprotoAuthOptions,
-  AtprotoClientMetadata,
-  AtprotoProfile,
-  AtprotoSessionInfo,
-} from "./types.js";
+import type { AtprotoAuthOptions, AtprotoProfile, AtprotoSessionInfo } from "./types.js";
+import { DEFAULT_ATPROTO_SCOPES } from "./utils.js";
+
+const PROVIDER_ID = "atproto";
+
+const ERROR_CODES = defineErrorCodes({
+  ATPROTO_ACCOUNT_NOT_FOUND: "That account could not be found. Check the handle and try again.",
+  ATPROTO_UNAVAILABLE: "Could not start the sign-in. Please try again later.",
+  ATPROTO_NOT_CONNECTED: "No Bluesky account is connected. Sign in with Bluesky again.",
+});
+
+const startSchema = z.object({
+  /** A handle such as `alice.bsky.social`, or a DID. */
+  handle: z.string().trim().min(1),
+  callbackURL: z.string().optional(),
+  errorCallbackURL: z.string().optional(),
+  /** Return the URL without sending the browser there. */
+  disableRedirect: z.boolean().optional(),
+});
+
+const signInSchema = startSchema.extend({
+  /** Where to send people who are new. Defaults to `callbackURL`. */
+  newUserCallbackURL: z.string().optional(),
+});
+
+const callbackSchema = z.object({
+  code: z.string().optional(),
+  state: z.string().optional(),
+  iss: z.string().optional(),
+  error: z.string().optional(),
+  error_description: z.string().optional(),
+});
 
 /**
- * Helper to get the app origin from Better Auth's baseURL.
- * Better Auth's baseURL includes the auth path (e.g., http://localhost:3000/api/auth)
- * We need just the origin (e.g., http://localhost:3000) for client_id and jwks_uri.
+ * Sign in with Bluesky and other ATProto servers.
+ *
+ * ATProto's OAuth needs its own client library, so this cannot be a normal Better Auth provider. The
+ * library handles the protocol, and Better Auth handles everything around it: which browser started the
+ * sign-in, where it may return to, sign-up, linking and sessions.
  */
-function getAppOrigin(authBaseURL: string): string {
-  try {
-    return new URL(authBaseURL).origin;
-  } catch {
-    return authBaseURL;
-  }
-}
-
-/**
- * Creates the ATProto better-auth plugin for server-side use.
- */
-export function atprotoAuth(options: AtprotoAuthOptions): BetterAuthPlugin {
-  const {
-    clientMetadata,
-    privateKey,
-    mapProfileToUser,
-  } = options;
-
-  // We'll initialize the OAuth client lazily since we need the auth context for baseURL
-  let oauthClient: NodeOAuthClient | null = null;
-  let keysetPromise: Promise<JoseKey[]> | null = null;
-  let resolvedClientMetadata: AtprotoClientMetadata | null = null;
-
-  // Helper to build client metadata with resolved URLs
-  function buildClientMetadata(authBaseURL: string): AtprotoClientMetadata {
-    if (resolvedClientMetadata) return resolvedClientMetadata;
-
-    // authBaseURL is the full auth path (e.g., https://example.com/api/auth)
-    // appOrigin is just the origin (e.g., https://example.com)
-    const appOrigin = getAppOrigin(authBaseURL);
-
-    resolvedClientMetadata = {
-      client_id: clientMetadata.clientId ?? `${appOrigin}/client-metadata.json`,
-      client_name: clientMetadata.clientName,
-      client_uri: clientMetadata.clientUri ?? appOrigin,
-      logo_uri: clientMetadata.logoUri,
-      tos_uri: clientMetadata.tosUri,
-      policy_uri: clientMetadata.policyUri,
-      redirect_uris: clientMetadata.redirectUris ?? [`${authBaseURL}/callback/atproto`],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      scope: clientMetadata.scope ?? "atproto transition:generic",
-      dpop_bound_access_tokens: true,
-      application_type: "web",
-      token_endpoint_auth_method: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`
-        ? "private_key_jwt"
-        : "none",
-      token_endpoint_auth_signing_alg: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`
-        ? "ES256"
-        : undefined,
-      jwks_uri: clientMetadata.jwksUri ?? `${appOrigin}/jwks.json`,
-    };
-
-    return resolvedClientMetadata;
-  }
-
-  // Helper to get or create OAuth client
-  async function getOAuthClient(adapter: DatabaseAdapter, authBaseURL: string): Promise<NodeOAuthClient> {
-    if (oauthClient) return oauthClient;
-
-    if (!keysetPromise) {
-      keysetPromise = Promise.all([
-        JoseKey.fromImportable(JSON.stringify(privateKey)),
-      ]);
+export const atprotoAuth = (options: AtprotoAuthOptions) => {
+  /** Starts a sign-in and returns the page to approve it on. */
+  async function start(
+    ctx: GenericEndpointContext,
+    handle: string,
+    link?: { userId: string; email: string },
+  ): Promise<URL> {
+    const { state } = await generateState(ctx, { link });
+    try {
+      const client = await createOAuthClient(options, ctx.context, createPendingSessionStore());
+      return await client.authorize(handle, { state });
+    } catch (error) {
+      if (error instanceof OAuthResolverError) {
+        throw APIError.from("BAD_REQUEST", ERROR_CODES.ATPROTO_ACCOUNT_NOT_FOUND);
+      }
+      // Often a server that cannot read this app's client metadata.
+      ctx.context.logger.error(`Could not start ATProto sign-in: ${describeError(error)}`);
+      throw APIError.from("SERVICE_UNAVAILABLE", ERROR_CODES.ATPROTO_UNAVAILABLE);
     }
+  }
 
-    const keyset = await keysetPromise;
-    const fullClientMetadata = buildClientMetadata(authBaseURL);
-
-    oauthClient = new NodeOAuthClient({
-      clientMetadata: {
-        ...fullClientMetadata,
-        // Ensure redirect_uris is a non-empty tuple
-        redirect_uris: fullClientMetadata.redirect_uris as [string, ...string[]],
-      },
-      keyset,
-
-      // State store for OAuth authorization flow
-      stateStore: {
-        async set(key: string, state: NodeSavedState): Promise<void> {
-          // Delete any existing state with this key
-          try {
-            await adapter.delete({
-              model: "atprotoState",
-              where: [{ field: "key", value: key }],
-            });
-          } catch {
-            // Ignore if doesn't exist
-          }
-
-          await adapter.create({
-            model: "atprotoState",
-            data: {
-              key,
-              state: JSON.stringify(state),
-              expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes
-            },
-          });
-        },
-
-        async get(key: string): Promise<NodeSavedState | undefined> {
-          const record = await adapter.findOne<{
-            state: string;
-            expiresAt: Date;
-          }>({
-            model: "atprotoState",
-            where: [{ field: "key", value: key }],
-          });
-
-          if (!record) return undefined;
-
-          // Check if expired
-          if (new Date(record.expiresAt) < new Date()) {
-            await adapter.delete({
-              model: "atprotoState",
-              where: [{ field: "key", value: key }],
-            });
-            return undefined;
-          }
-
-          return JSON.parse(record.state) as NodeSavedState;
-        },
-
-        async del(key: string): Promise<void> {
-          await adapter.delete({
-            model: "atprotoState",
-            where: [{ field: "key", value: key }],
-          });
-        },
-      },
-
-      // Session store for ATProto OAuth sessions
-      sessionStore: {
-        async set(did: string, session: NodeSavedSession): Promise<void> {
-          const existing = await adapter.findOne<{ did: string }>({
-            model: "atprotoSession",
-            where: [{ field: "did", value: did }],
-          });
-
-          if (existing) {
-            await adapter.update({
-              model: "atprotoSession",
-              where: [{ field: "did", value: did }],
-              update: {
-                session: JSON.stringify(session),
-                updatedAt: new Date(),
-              },
-            });
-          } else {
-            // Session might be created before we know the userId
-            // The callback endpoint will update with the correct userId
-            await adapter.create({
-              model: "atprotoSession",
-              data: {
-                did,
-                session: JSON.stringify(session),
-                userId: "", // Will be updated by callback
-                updatedAt: new Date(),
-              },
-            });
-          }
-        },
-
-        async get(did: string): Promise<NodeSavedSession | undefined> {
-          const record = await adapter.findOne<{ session: string }>({
-            model: "atprotoSession",
-            where: [{ field: "did", value: did }],
-          });
-
-          if (!record || !record.session) return undefined;
-
-          return JSON.parse(record.session) as NodeSavedSession;
-        },
-
-        async del(did: string): Promise<void> {
-          await adapter.delete({
-            model: "atprotoSession",
-            where: [{ field: "did", value: did }],
-          });
-        },
-      },
-    });
-
-    return oauthClient;
+  /** The signed-in user's connection to their server, or `null` if they have to sign in again. */
+  async function restore(ctx: AuthContext, userId: string): Promise<OAuthSession | null> {
+    const accounts = await ctx.internalAdapter.findAccounts(userId);
+    const [account] = accounts
+      .filter(({ providerId }) => providerId === PROVIDER_ID)
+      .toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+    if (!account) return null;
+    try {
+      const client = await createOAuthClient(options, ctx, createSessionStore(ctx));
+      return await client.restore(account.accountId);
+    } catch (error) {
+      const signedOut = [TokenRefreshError, TokenRevokedError, TokenInvalidError];
+      if (signedOut.some((type) => error instanceof type)) return null;
+      throw error;
+    }
   }
 
   return {
-    id: "atproto",
+    id: PROVIDER_ID,
     schema: atprotoSchema,
+    $ERROR_CODES: ERROR_CODES,
 
     endpoints: {
       signInAtproto: createAuthEndpoint(
-        "/atproto/sign-in",
-        {
-          method: "GET",
-          query: z.object({
-            handle: z.string().min(1),
-            callbackURL: z.string().optional(),
-          }),
-        },
+        "/sign-in/atproto",
+        { method: "POST", body: signInSchema },
         async (ctx) => {
-          const { handle, callbackURL } = ctx.query;
+          const url = await start(ctx, ctx.body.handle);
+          return ctx.json({ url: url.href, redirect: !ctx.body.disableRedirect });
+        },
+      ),
 
-          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
-
-          // Store the callback URL in state if provided
-          const state = callbackURL ? JSON.stringify({ callbackURL }) : undefined;
-
-          // Start the OAuth flow
-          const authUrl = await client.authorize(handle, { state });
-
-          // Redirect to the ATProto authorization server
-          throw ctx.redirect(authUrl.toString());
-        }
+      /** Connects a Bluesky account to the user who is signed in. */
+      linkAtproto: createAuthEndpoint(
+        "/atproto/link",
+        { method: "POST", body: startSchema, use: [sensitiveSessionMiddleware] },
+        async (ctx) => {
+          const { user } = ctx.context.session;
+          const url = await start(ctx, ctx.body.handle, { userId: user.id, email: user.email });
+          return ctx.json({ url: url.href, redirect: !ctx.body.disableRedirect });
+        },
       ),
 
       callbackAtproto: createAuthEndpoint(
         "/callback/atproto",
-        {
-          method: "GET",
-          query: z.object({
-            code: z.string().optional(),
-            state: z.string().optional(),
-            iss: z.string().optional(),
-            error: z.string().optional(),
-            error_description: z.string().optional(),
-          }),
-        },
+        { method: "GET", query: callbackSchema },
         async (ctx) => {
-          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
+          const { logger, options: authOptions, baseURL } = ctx.context;
+          const defaultErrorURL = authOptions.onAPIError?.errorURL ?? `${baseURL}/error`;
 
-          // Get the URL search params from the request
-          const url = new URL(ctx.request?.url ?? "", "http://localhost");
-          const params = url.searchParams;
+          // Check that this browser started the sign-in before the code is used for anything. This
+          // also recovers the return URLs, which were checked against `trustedOrigins` at the start.
+          const appState = ctx.query.state ? await readAppState(ctx.context, ctx.query.state) : null;
+          if (!appState) throw ctx.redirect(withError(defaultErrorURL, "state_mismatch"));
+          const attempt = await parseState({ ...ctx, query: { state: appState } });
+          const { callbackURL, link, newUserURL } = attempt;
+          const fail = (code: string) =>
+            ctx.redirect(withError(attempt.errorURL ?? defaultErrorURL, code));
 
-          // Complete the OAuth callback
-          const { session: atprotoSession, state } =
-            await client.callback(params);
-
-          // Parse state to get callback URL
-          let callbackURL = "/";
-          if (state) {
-            try {
-              const parsed = JSON.parse(state);
-              if (parsed.callbackURL) {
-                callbackURL = parsed.callbackURL;
-              }
-            } catch {
-              // State might just be a string, ignore
-            }
+          const pending = createPendingSessionStore();
+          let session: OAuthSession;
+          try {
+            const client = await createOAuthClient(options, ctx.context, pending);
+            const params = new URLSearchParams(
+              Object.entries(ctx.query).filter((entry): entry is [string, string] => !!entry[1]),
+            );
+            ({ session } = await client.callback(params));
+          } catch (error) {
+            const denied =
+              error instanceof OAuthCallbackError && error.params.get("error") === "access_denied";
+            if (!denied) logger.error(`ATProto sign-in failed: ${describeError(error)}`);
+            throw fail(denied ? "access_denied" : "invalid_code");
           }
 
-          // Get user profile from ATProto
-          const agent = new Agent(atprotoSession);
-          const profileResponse = await agent.getProfile({
-            actor: atprotoSession.did,
-          });
-
-          const profile: AtprotoProfile = {
-            did: atprotoSession.did,
-            handle: profileResponse.data.handle,
-            displayName: profileResponse.data.displayName,
-            avatar: profileResponse.data.avatar,
-            description: profileResponse.data.description,
-            banner: profileResponse.data.banner,
+          /** Give the tokens back when the sign-in does not go through. */
+          const refuse = async (code: string) => {
+            await session.signOut().catch(() => undefined);
+            return fail(code);
           };
 
-          // Check if we have an existing account for this DID
-          const existingAccount = await ctx.context.adapter.findOne<{
-            id: string;
-            userId: string;
-            accountId: string;
-            providerId: string;
-          }>({
-            model: "account",
-            where: [
-              { field: "providerId", value: "atproto" },
-              { field: "accountId", value: profile.did },
-            ],
+          const profile = await readProfile(session).catch((error: unknown) => {
+            logger.error(`Could not read the ATProto profile: ${describeError(error)}`);
+            return null;
           });
+          const saved = pending.get(session.did);
+          if (!profile || !saved) throw await refuse("unable_to_get_user_info");
 
-          let userId: string;
+          const { did } = profile;
+          const account = {
+            providerId: PROVIDER_ID,
+            accountId: did,
+            scope: (options.clientMetadata.scope ?? DEFAULT_ATPROTO_SCOPES).split(" ").join(","),
+          };
+          const name = profile.displayName || profile.handle;
 
-          if (existingAccount) {
-            // Existing user - update the ATProto session
-            userId = existingAccount.userId;
-
-            // Update account info
-            await ctx.context.adapter.update({
-              model: "account",
-              where: [{ field: "id", value: existingAccount.id }],
-              update: {
-                accessToken: "atproto-session", // Placeholder, real session stored separately
-                updatedAt: new Date(),
-              },
+          if (link) {
+            const current = await getSessionFromCtx(ctx, { disableCookieCache: isStateful(ctx) });
+            if (current?.user.id !== link.userId) throw await refuse("unable_to_link_account");
+            const linked = await linkOAuthAccount(ctx, {
+              link,
+              account,
+              // ATProto shares no email address to compare. The user proved they own both accounts.
+              userInfo: { name, image: profile.avatar, email: link.email, emailVerified: true },
+              profile: { ...profile },
             });
+            if (!linked.linked) throw await refuse(linked.error.code);
+            await saveProfile(ctx.context, link.userId, profile);
+            await saveSession(ctx.context, { did, userId: link.userId, session: saved });
+            throw ctx.redirect(callbackURL);
+          }
 
-            // Update user's ATProto fields (handle/profile may have changed)
-            await ctx.context.adapter.update({
-              model: "user",
-              where: [{ field: "id", value: userId }],
-              update: {
-                atprotoHandle: profile.handle,
-                atprotoBio: profile.description,
-                atprotoBanner: profile.banner,
-                image: profile.avatar,
-                name: profile.displayName ?? profile.handle,
-                updatedAt: new Date(),
-              },
-            });
-          } else {
-            // Check if there's a logged-in user to link to
-            const currentSession = ctx.context.session;
-
-            if (currentSession?.user) {
-              // Link to existing user
-              userId = currentSession.user.id;
-            } else {
-              // Create new user
-              const userFields = mapProfileToUser
-                ? mapProfileToUser(profile)
-                : {};
-
-              const newUser = await ctx.context.internalAdapter.createUser({
-                name: profile.displayName ?? profile.handle,
-                email: `${profile.did}@atproto.invalid`, // Placeholder email
-                image: profile.avatar,
+          // Better Auth needs an email address, and ATProto does not share one.
+          const placeholderEmail = `${did}@atproto.invalid`;
+          let result: Awaited<ReturnType<typeof handleOAuthUserInfo>>;
+          try {
+            result = await handleOAuthUserInfo(ctx, {
+              userInfo: {
+                name,
+                email: placeholderEmail,
                 emailVerified: false,
-                atprotoDid: profile.did,
-                atprotoHandle: profile.handle,
-                atprotoBio: profile.description,
-                atprotoBanner: profile.banner,
-                ...userFields,
-              });
-
-              userId = newUser.id;
-            }
-
-            // Create account record
-            await ctx.context.adapter.create({
-              model: "account",
-              data: {
-                userId,
-                providerId: "atproto",
-                accountId: profile.did,
-                accessToken: "atproto-session",
-                refreshToken: null,
-                expiresAt: null,
-                scope: clientMetadata.scope ?? "atproto transition:generic",
-                createdAt: new Date(),
-                updatedAt: new Date(),
+                image: profile.avatar,
+                ...options.mapProfileToUser?.(profile),
+                id: did,
               },
-            });
-          }
-
-          // Store/update the ATProto session in our custom table
-          const existingAtprotoSession = await ctx.context.adapter.findOne<{
-            did: string;
-          }>({
-            model: "atprotoSession",
-            where: [{ field: "did", value: profile.did }],
-          });
-
-          if (existingAtprotoSession) {
-            await ctx.context.adapter.update({
-              model: "atprotoSession",
-              where: [{ field: "did", value: profile.did }],
-              update: {
-                userId,
-                updatedAt: new Date(),
-              },
-            });
-          } else {
-            await ctx.context.adapter.create({
-              model: "atprotoSession",
-              data: {
-                did: profile.did,
-                session: "", // Session is stored by the OAuth client's sessionStore
-                userId,
-                updatedAt: new Date(),
-              },
-            });
-          }
-
-          // Create a better-auth session
-          const session = await ctx.context.internalAdapter.createSession(
-            userId,
-            undefined, // dontRememberMe
-            undefined, // override
-          );
-
-          // Set session cookie
-          const sessionCookie = ctx.context.authCookies.sessionToken;
-          await ctx.setSignedCookie(
-            sessionCookie.name,
-            session.token,
-            ctx.context.secret,
-            sessionCookie.attributes
-          );
-
-          // Redirect to callback URL
-          throw ctx.redirect(callbackURL);
-        }
-      ),
-
-      getAtprotoSession: createAuthEndpoint(
-        "/atproto/session",
-        {
-          method: "GET",
-        },
-        async (ctx) => {
-          const currentSession = ctx.context.session;
-          if (!currentSession?.user) {
-            return ctx.json({ session: null });
-          }
-
-          // Find the ATProto account for this user
-          const account = await ctx.context.adapter.findOne<{
-            accountId: string;
-          }>({
-            model: "account",
-            where: [
-              { field: "userId", value: currentSession.user.id },
-              { field: "providerId", value: "atproto" },
-            ],
-          });
-
-          if (!account) {
-            return ctx.json({ session: null });
-          }
-
-          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
-
-          try {
-            // Try to restore the ATProto session
-            const atprotoSession = await client.restore(account.accountId);
-            const agent = new Agent(atprotoSession);
-            const profileResponse = await agent.getProfile({
-              actor: atprotoSession.did,
-            });
-
-            const sessionInfo: AtprotoSessionInfo = {
-              did: atprotoSession.did,
-              handle: profileResponse.data.handle,
-              displayName: profileResponse.data.displayName,
-              avatar: profileResponse.data.avatar,
-              active: true,
-            };
-
-            return ctx.json({ session: sessionInfo });
-          } catch {
-            // Session is invalid or expired
-            return ctx.json({
-              session: {
-                did: account.accountId,
-                handle: "",
-                active: false,
-              } as AtprotoSessionInfo,
-            });
-          }
-        }
-      ),
-
-      restoreAtprotoAgent: createAuthEndpoint(
-        "/atproto/restore",
-        {
-          method: "POST",
-        },
-        async (ctx) => {
-          const currentSession = ctx.context.session;
-          if (!currentSession?.user) {
-            return ctx.json({ error: "Not authenticated" }, { status: 401 });
-          }
-
-          // Find the ATProto account for this user
-          const account = await ctx.context.adapter.findOne<{
-            accountId: string;
-          }>({
-            model: "account",
-            where: [
-              { field: "userId", value: currentSession.user.id },
-              { field: "providerId", value: "atproto" },
-            ],
-          });
-
-          if (!account) {
-            return ctx.json(
-              { error: "No ATProto account linked" },
-              { status: 404 }
-            );
-          }
-
-          const client = await getOAuthClient(ctx.context.adapter, ctx.context.baseURL);
-
-          try {
-            // Restore the session - this also handles token refresh
-            const atprotoSession = await client.restore(account.accountId);
-
-            return ctx.json({
-              did: atprotoSession.did,
-              active: true,
+              account,
+              callbackURL,
+              disableSignUp: options.disableSignUp,
+              source: { method: "oauth", oauth: { providerId: PROVIDER_ID, profile: { ...profile } } },
             });
           } catch (error) {
-            return ctx.json(
-              {
-                error: "Failed to restore ATProto session",
-                details: error instanceof Error ? error.message : "Unknown error",
-              },
-              { status: 400 }
-            );
+            // Hooks refuse sign-ins this way, for example for banned users.
+            if (isAPIError(error) && error.body?.code) throw await refuse(error.body.code);
+            throw error;
           }
-        }
+          if (result.error || !result.data) {
+            throw await refuse((result.error ?? "unable to sign in").replaceAll(" ", "_"));
+          }
+
+          const { user } = result.data;
+          // People who signed up with Bluesky keep their name and picture in step with it. Others
+          // chose theirs in this app.
+          const signedUpHere = user.email === placeholderEmail.toLowerCase();
+          const updated = await saveProfile(ctx.context, user.id, profile, signedUpHere);
+          await saveSession(ctx.context, { did, userId: user.id, session: saved });
+          await setSessionCookie(ctx, { session: result.data.session, user: updated ?? user });
+          throw ctx.redirect(result.isRegister ? newUserURL || callbackURL : callbackURL);
+        },
+      ),
+
+      /** The connected account, or `null` if there is none or it needs a new sign-in. */
+      getAtprotoSession: createAuthEndpoint(
+        "/atproto/get-session",
+        { method: "GET", use: [sessionMiddleware] },
+        async (ctx): Promise<AtprotoSessionInfo | null> => {
+          const session = await restore(ctx.context, ctx.context.session.user.id);
+          if (!session) return null;
+          const { did, handle, displayName, avatar } = await readProfile(session);
+          return { did, handle, displayName, avatar, active: true };
+        },
+      ),
+
+      /** Checks that the connection still works, refreshing it if needed. */
+      restoreAtprotoAgent: createAuthEndpoint(
+        "/atproto/restore",
+        { method: "POST", use: [sessionMiddleware] },
+        async (ctx) => {
+          const session = await restore(ctx.context, ctx.context.session.user.id);
+          if (!session) throw APIError.from("NOT_FOUND", ERROR_CODES.ATPROTO_NOT_CONNECTED);
+          return { did: session.did, active: true };
+        },
+      ),
+
+      /**
+       * An ATProto `Agent` signed in as the current user, for calling Bluesky from your server.
+       * Resolves to `null` if they are signed out, or have to sign in with Bluesky again.
+       */
+      getAtprotoAgent: createAuthEndpoint.serverOnly(
+        { method: "GET", requireHeaders: true },
+        async (ctx): Promise<Agent | null> => {
+          const current = await getSessionFromCtx(ctx, {
+            disableCookieCache: isStateful(ctx),
+            disableRefresh: true,
+          });
+          const session = current && (await restore(ctx.context, current.user.id));
+          return session && new Agent(session);
+        },
       ),
     },
-  };
+  } satisfies BetterAuthPlugin;
+};
+
+async function readProfile(session: OAuthSession): Promise<AtprotoProfile> {
+  const { data } = await new Agent(session).getProfile({ actor: session.did });
+  const { handle, displayName, avatar, description, banner } = data;
+  return { did: session.did, handle, displayName, avatar, description, banner };
 }
 
-// Type for the database adapter (simplified for our use)
-interface DatabaseAdapter {
-  findOne<T>(options: {
-    model: string;
-    where: Array<{ field: string; value: unknown }>;
-  }): Promise<T | null>;
-  create(options: { model: string; data: Record<string, unknown> }): Promise<unknown>;
-  update(options: {
-    model: string;
-    where: Array<{ field: string; value: unknown }>;
-    update: Record<string, unknown>;
-  }): Promise<unknown>;
-  delete(options: {
-    model: string;
-    where: Array<{ field: string; value: unknown }>;
-  }): Promise<unknown>;
+/** Copies the profile onto the user. The account record, not these fields, decides who they are. */
+async function saveProfile(
+  ctx: AuthContext,
+  userId: string,
+  profile: AtprotoProfile,
+  withNameAndImage = false,
+) {
+  // `atprotoDid` is unique, and versions before 0.2.0 let people set it to any value.
+  await ctx.adapter.updateMany({
+    model: "user",
+    where: [
+      { field: "atprotoDid", value: profile.did },
+      { field: "id", operator: "ne", value: userId },
+    ],
+    update: { atprotoDid: null, atprotoHandle: null },
+  });
+  return ctx.internalAdapter.updateUser(userId, {
+    atprotoDid: profile.did,
+    atprotoHandle: profile.handle,
+    atprotoBio: profile.description,
+    atprotoBanner: profile.banner,
+    ...(withNameAndImage && {
+      name: profile.displayName || profile.handle,
+      image: profile.avatar,
+    }),
+  });
 }
 
-export type { AtprotoAuthOptions };
+function withError(url: string, code: string): string {
+  return `${url}${url.includes("?") ? "&" : "?"}${new URLSearchParams({ error: code }).toString()}`;
+}
