@@ -15,8 +15,8 @@ To get started with the example, see [apps/example/README.md](./apps/example/REA
 
 - Full ATProto OAuth support (PKCE, PAR, DPoP)
 - Automatic token refresh
-- Account linking with existing users
-- Server-side Agent restoration for API calls
+- Sign-in, linking, sign-up rules and sessions handled by Better Auth
+- An ATProto `Agent` for the signed-in user, for calls from your server
 - TypeScript support
 
 ## Installation
@@ -28,6 +28,8 @@ npm install atproto-better-auth
 # or
 pnpm add atproto-better-auth
 ```
+
+Requires Better Auth 1.7.32 or newer and Node.js 22 or newer.
 
 ## Prerequisites
 
@@ -127,19 +129,26 @@ export const authClient = createAuthClient({
 ### Sign In
 
 ```typescript
-// In your component/page
-import { authClient } from "@/lib/auth-client";
-
-function SignInButton() {
-  const handleSignIn = () => {
-    authClient.signIn.atproto({
-      handle: "user.bsky.social", // The user's Bluesky handle
-      callbackURL: "/dashboard",  // Where to redirect after auth
-    });
-  };
-
-  return <button onClick={handleSignIn}>Sign in with Bluesky</button>;
+const { error } = await authClient.signIn.atproto({
+  handle: "alice.bsky.social",
+  callbackURL: "/dashboard",
+  errorCallbackURL: "/login",
+});
+if (error) {
+  // The handle could not be found, so the browser is still on your page.
 }
+```
+
+This sends the browser to the person's server to approve the sign-in. If that fails, they come back to `errorCallbackURL` with an `error` code, such as `access_denied` when they cancel.
+
+### Link Bluesky to a Signed-In User
+
+```typescript
+await authClient.atproto.link({
+  handle: "alice.bsky.social",
+  callbackURL: "/settings",
+  errorCallbackURL: "/settings",
+});
 ```
 
 ## Setup Examples
@@ -214,28 +223,27 @@ interface AtprotoAuthOptions {
   
   privateKey: ES256PrivateJwk;  // Your ES256 private key
   
-  callbackPath?: string;        // Custom callback path (default: "/api/auth/callback/atproto")
-  
   mapProfileToUser?: (profile: AtprotoProfile) => Partial<User>;  // Custom profile mapping
+
+  disableSignUp?: boolean;      // Only let existing users in
+
+  oauthClientOptions?: object;  // Extra NodeOAuthClient options, such as a shared requestLock
 }
 ```
 
 ### Client Methods
 
 ```typescript
-// Sign in with ATProto
-authClient.signIn.atproto({
-  handle: string;       // User's ATProto handle
-  callbackURL?: string; // Redirect URL after auth
-});
+// Sign in, or connect an account to the signed-in user
+await authClient.signIn.atproto({ handle, callbackURL, errorCallbackURL, newUserCallbackURL });
+await authClient.atproto.link({ handle, callbackURL, errorCallbackURL });
 
-// Get current ATProto session info
-const { session } = await authClient.atproto.getSession();
-// session: { did, handle, displayName, avatar, active } | null
+// The connected account, or null
+const { data: account } = await authClient.atproto.getSession();
+// account: { did, handle, displayName, avatar, active } | null
 
-// Restore/refresh ATProto session
-const result = await authClient.atproto.restore();
-// result: { did, active } | { error }
+// Check that the connection still works
+const { error } = await authClient.atproto.restore();
 ```
 
 ### Utility Functions
@@ -284,32 +292,27 @@ Stores ATProto OAuth sessions (tokens, DPoP keys, etc.).
 | userId | string | Foreign key to user |
 | updatedAt | date | Last update timestamp |
 
+The `user` fields come from the person's profile, and users cannot edit them. To decide who someone is, use the `accountId` in Better Auth's `account` table, which is their DID.
+
 Run your database migrations after adding the plugin to create these tables and columns.
 
 ## Server-Side API Calls
 
-After authentication, you can make ATProto API calls on behalf of the user:
+`getAtprotoAgent` returns an [`Agent`](https://github.com/bluesky-social/atproto/tree/main/packages/api) signed in as the current user, or `null` if they are signed out or have to sign in with Bluesky again:
 
 ```typescript
-import { Agent } from "@atproto/api";
 import { auth } from "@/lib/auth";
 
-async function postToBluesky(userId: string, text: string) {
-  // Get the user's ATProto account
-  const account = await auth.api.getAccount({
-    userId,
-    providerId: "atproto",
-  });
+export async function POST(request: Request) {
+  const agent = await auth.api.getAtprotoAgent({ headers: request.headers });
+  if (!agent) return new Response("Sign in with Bluesky first", { status: 401 });
 
-  if (!account) {
-    throw new Error("User not connected to ATProto");
-  }
-
-  // The OAuth client handles token refresh automatically
-  // You'll need to restore the session from the oauth client
-  // This is handled internally by the plugin's session store
+  await agent.post({ text: "Hello from my app!" });
+  return new Response(null, { status: 204 });
 }
 ```
+
+Tokens are refreshed when needed. If you run more than one server, pass a `requestLock` that they share in `oauthClientOptions`, so that two of them never refresh the same tokens at once.
 
 ## Local Development
 
@@ -329,7 +332,19 @@ Update your `clientId` and `redirectUris` to use the tunnel URL.
 
 3. **Use HTTPS in production** - ATProto OAuth requires HTTPS URLs for client metadata and callbacks.
 
-4. **Key rotation** - Include a `kid` (Key ID) in your JWK to support key rotation.
+4. **Encrypt stored tokens** - Set Better Auth's `account.encryptOAuthTokens: true`. Otherwise the tokens in `atprotoSession` are stored as plain text.
+
+5. **Key rotation** - Include a `kid` (Key ID) in your JWK to support key rotation.
+
+## Upgrading from 0.1
+
+Upgrade as soon as you can: 0.1 lets a crafted link sign someone in to another person's account, or send them to another site after signing in.
+
+- Better Auth 1.7.32 and Node.js 22 are now the minimum.
+- `authClient.signIn.atproto` takes the same arguments, and now returns `{ data, error }`. Links to `/api/auth/atproto/sign-in` no longer work, so use the client.
+- `authClient.atproto.getSession()` and `restore()` also return `{ data, error }`.
+- Signing in while signed in starts a new session. To connect an account to the current user, use `authClient.atproto.link`.
+- There is no database change, and existing users keep their accounts.
 
 ## How ATProto OAuth Works
 
