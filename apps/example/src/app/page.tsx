@@ -1,40 +1,41 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSession, signOut, authClient } from "@/lib/auth-client";
-
-// Extend the session user type to include ATProto fields
-interface AtprotoUser {
-  id: string;
-  name: string;
-  email: string;
-  image?: string;
-  atprotoDid?: string;
-  atprotoHandle?: string;
-  atprotoBio?: string;
-  atprotoBanner?: string;
-}
 
 export default function Home() {
   const { data: session, isPending } = useSession();
   const [handle, setHandle] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
-  // Cast to include ATProto fields
-  const user = session?.user as AtprotoUser | undefined;
+  const [error, setError] = useState<string | null>(null);
+  const user = session?.user;
+
+  // Failed sign-ins come back here with a code in the URL.
+  useEffect(() => {
+    const code = new URLSearchParams(window.location.search).get("error");
+    if (code) {
+      setError(
+        code === "access_denied"
+          ? "You cancelled the sign-in on Bluesky."
+          : "Could not sign you in. Please try again.",
+      );
+    }
+  }, []);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!handle.trim()) return;
 
     setIsLoading(true);
-    try {
-      await authClient.signIn.atproto({
-        handle: handle.trim(),
-        callbackURL: "/",
-      });
-    } catch (error) {
-      console.error("Sign in error:", error);
+    setError(null);
+    const { error } = await authClient.signIn.atproto({
+      handle: handle.trim(),
+      callbackURL: "/",
+      errorCallbackURL: "/",
+    });
+    if (error) {
+      setError(error.message ?? "Could not start the sign-in. Please try again.");
       setIsLoading(false);
     }
   };
@@ -161,6 +162,11 @@ export default function Home() {
                     <p className="mt-2 text-xs text-gray-500">
                       Enter your full Bluesky handle (e.g., alice.bsky.social)
                     </p>
+                    {error && (
+                      <p role="alert" className="mt-2 text-sm text-red-600">
+                        {error}
+                      </p>
+                    )}
                   </div>
 
                   <button
