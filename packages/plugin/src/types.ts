@@ -188,11 +188,16 @@ export interface AtprotoAuthOptions {
    */
   mapProfileToUser?: (profile: AtprotoProfile) => Partial<User>;
 
+  /** Only let people sign in if they already have a user. */
+  disableSignUp?: boolean;
+
   /**
-   * Custom NodeOAuthClient options for advanced configuration.
-   * Merged with generated options from clientMetadata.
+   * Extra options for the ATProto client, such as a `requestLock` shared between servers.
    */
-  oauthClientOptions?: Partial<NodeOAuthClientOptions>;
+  oauthClientOptions?: Omit<
+    Partial<NodeOAuthClientOptions>,
+    "clientMetadata" | "keyset" | "stateStore" | "sessionStore"
+  >;
 }
 
 /**
@@ -225,17 +230,17 @@ export interface AtprotoSessionInfo {
   active: boolean;
 }
 
-/**
- * Sign-in request parameters
- */
+/** What `authClient.signIn.atproto` takes. */
 export interface AtprotoSignInParams {
-  /**
-   * The user's ATProto handle (e.g., "user.bsky.social")
-   */
+  /** The person's handle, such as `alice.bsky.social`, or their DID. */
   handle: string;
 
-  /**
-   * URL to redirect to after successful authentication
-   */
+  /** Where to go after signing in. */
   callbackURL?: string;
+
+  /** Where to go if something goes wrong, with an `error` code in the URL. */
+  errorCallbackURL?: string;
+
+  /** Where to send people who are new. Defaults to `callbackURL`. */
+  newUserCallbackURL?: string;
 }
