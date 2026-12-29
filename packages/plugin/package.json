@@ -39,7 +39,8 @@
     "test": "bun test --parallel",
     "prepublishOnly": "cp ../../README.md .",
     "release": "bumpp --commit --push --tag",
-    "typecheck": "tsc -p tsconfig.test.json"
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test:package": "publint --strict && node --input-type=module -e 'import { atprotoAuth } from \"atproto-better-auth\"; import { atprotoAuthClient } from \"atproto-better-auth/client\"; atprotoAuth({}); atprotoAuthClient();'"
   },
   "peerDependencies": {
     "better-auth": "^1.7.32"
@@ -53,9 +54,9 @@
     "@types/bun": "1.5.0",
     "better-auth": "1.7.32",
     "bumpp": "^10.4.0",
+    "publint": "0.3.25",
     "typescript": "^5.9.3"
   },
-  "sideEffects": false,
   "engines": {
     "node": ">=22"
   }
